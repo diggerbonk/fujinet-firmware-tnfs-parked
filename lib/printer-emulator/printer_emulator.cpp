@@ -1,17 +1,22 @@
 #include "printer_emulator.h"
 
+#include <ctime>
 #include "../../include/debug.h"
 #include "../../include/atascii.h"
 
 #include "fsFlash.h"
+#include "ipp_sender.h"
 
 #define PRINTER_OUTFILE "/paper"
 
-void printer_emu::initPrinter(FileSystem *fs)
+printer_emu *printer_emu::active_printer = nullptr;
+
+void printer_emu::initPrinter(FileSystem *fs, bool ippEnabled, std::string ippEndpoint)
 {
     _FS = fs;
+    ipp_endpoint = std::move(ippEndpoint);
+    ipp_enabled = ippEnabled;
 }
-
 
 // destructor must be specified for the base class even though it's virtual
 printer_emu::~printer_emu()
@@ -20,6 +25,31 @@ printer_emu::~printer_emu()
     {
         fclose(_file);
         _file = nullptr;
+    }
+    if (active_printer == this) active_printer = nullptr;
+}
+
+printer_emu::printer_emu()
+{
+    active_printer = this;
+}
+
+void printer_emu::reset_print_timer()
+{
+    _print_timer = time(nullptr) + PRINT_IDLE_TIMEOUT_SEC;
+}
+
+void printer_emu::on_print_timeout()
+{
+    closeOutput(true);
+}
+
+void printer_emu::service()
+{
+    if (_print_timer > 0 && _print_timer < time(nullptr)) {
+        Debug_printf("printer_emu::service print idle timeout detected");
+        _print_timer = 0;
+        on_print_timeout();
     }
 }
 
@@ -85,6 +115,7 @@ bool printer_emu::process(uint8_t linelen, uint8_t aux1, uint8_t aux2)
     _file = nullptr;
 
     is_printing=false;
+    reset_print_timer();
     return result;
 }
 
@@ -114,7 +145,7 @@ FILE * printer_emu::closeOutputAndProvideReadHandle()
 }
 
 // Closes the output file, giving the printer emulators a chance to provide closing output
-void printer_emu::closeOutput()
+void printer_emu::closeOutput(bool sendToPrinter)
 {
     flush_cpm();
 
@@ -126,6 +157,8 @@ void printer_emu::closeOutput()
     if(_file == nullptr)
     {
         _file = _FS->file_open(PRINTER_OUTFILE, "rb+"); // Seeks don't work right if we use "append" mode - use "rb+"
+        if (_file == nullptr)
+            return;
         fseek(_file, 0, SEEK_END);
     }
 
@@ -136,6 +169,10 @@ void printer_emu::closeOutput()
     fclose(_file);
     _file = nullptr;
     _output_started = false;
+
+    // Send PDF files to IPP
+    if ( sendToPrinter && _paper_type == PDF && ipp_enabled)
+        ipp_submit_print_job(_FS, PRINTER_OUTFILE, _paper_type, ipp_endpoint);
 }
 
 // Closes and deletes the output file on the filesystem the printer writes to (SD or flash)

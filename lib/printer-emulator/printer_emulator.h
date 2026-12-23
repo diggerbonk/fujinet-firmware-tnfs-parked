@@ -25,6 +25,13 @@ class printer_emu
 {
 private:
     bool _output_started = false;
+// TRENT>
+    uint64_t _print_timer = 0;
+    static constexpr uint64_t PRINT_IDLE_TIMEOUT_MS = 5000;
+    static constexpr uint64_t PRINT_IDLE_TIMEOUT_SEC = 4;
+    std::string ipp_endpoint;
+    bool ipp_enabled = false;
+// <TRENT
 
 protected:
     FileSystem *_FS = nullptr;
@@ -53,17 +60,29 @@ protected:
 
     size_t copy_file_to_output(const char *filename);
     void restart_output();
+
     
+// TRENT>
+    void on_print_timeout();
+    void reset_print_timer();
+// <TRENT
+
 public:
+
+// TRENT>
+    printer_emu();
+    static printer_emu * active_printer;
+    void service();
+// <TRENT
 
     bool is_printing=false;
     
     // Destructor must be virtual to allow for proper cleanup of derived classes
     virtual ~printer_emu();
 
-    void initPrinter(FileSystem *fs);
+    void initPrinter(FileSystem *fs, bool ippEnabled = false, std::string ippEndpoint = "");
 
-    void closeOutput();
+    void closeOutput(bool sendToPrinter = false);
     FILE * closeOutputAndProvideReadHandle();
     success_is_true removeOutput();
 
@@ -93,7 +112,6 @@ public:
     void setEOL(uint8_t c) { _eol = c; }
 
     uint8_t getEOL() { return _eol; }
-
 };
 
 #endif // PRINTER_EMU_H
